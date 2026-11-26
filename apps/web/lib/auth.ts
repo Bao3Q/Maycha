@@ -44,6 +44,23 @@ export function clearToken(): void {
   notify();
 }
 
+/**
+ * Đọc role (CUSTOMER / ADMIN) từ payload JWT đang lưu.
+ * Chỉ dùng để ẩn/hiện nút trên giao diện – quyền thật do backend kiểm tra.
+ */
+export function getTokenRole(): 'CUSTOMER' | 'ADMIN' | null {
+  const token = getToken();
+  if (!token) return null;
+  try {
+    const part = token.split('.')[1];
+    const json = atob(part.replace(/-/g, '+').replace(/_/g, '/'));
+    const role = (JSON.parse(json) as { role?: unknown }).role;
+    return role === 'ADMIN' || role === 'CUSTOMER' ? role : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Dùng với useSyncExternalStore: lắng nghe đăng nhập / đăng xuất (kể cả tab khác). */
 export function subscribeToken(listener: () => void): () => void {
   const onStorage = (e: StorageEvent) => {

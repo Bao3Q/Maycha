@@ -49,7 +49,12 @@ export class OrdersController {
     return this.ordersService.findMyOrder(user.id, id);
   }
 
-  /** Chuyển trạng thái đơn hàng. */
+  /**
+   * Chuyển trạng thái đơn hàng.
+   * - Khách hàng: chỉ được huỷ đơn của chính mình khi đơn chưa thanh toán.
+   * - ADMIN (nhân viên): cập nhật tiến độ PREPARING → READY → COMPLETED.
+   * - Trạng thái PAID / PAYMENT_FAILED do POST /payments quyết định.
+   */
   @Patch(':id/status')
   updateStatus(
     @CurrentUser() user: AuthUser,
@@ -60,6 +65,6 @@ export class OrdersController {
     id: number,
     @Body('status') status: OrderStatus,
   ) {
-    return this.ordersService.updateOrderStatus(user.id, id, status);
+    return this.ordersService.updateOrderStatus(user.id, id, status, user.role);
   }
 }

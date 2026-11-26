@@ -7,6 +7,7 @@ import {
   Patch,
   Param,
   Delete,
+  NotFoundException,
   UseGuards,
 } from '@nestjs/common';
 
@@ -40,8 +41,13 @@ export class ProductsController {
 
   // Ai cũng được xem chi tiết
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.productsService.findOneFromStorage(id);
+  async findOne(@Param('id') id: string) {
+    const product = await this.productsService.findOneFromStorage(id);
+    // Trả 404 thay vì 200 với body rỗng khi sản phẩm không tồn tại.
+    if (!product) {
+      throw new NotFoundException(`Sản phẩm với ID ${id} không tồn tại`);
+    }
+    return product;
   }
 
   // Chỉ ADMIN được sửa

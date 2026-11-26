@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { OrdersRepository } from './orders.repository';
 import { OrdersService } from './orders.service';
 import { ProductsService } from '../products/products.service';
@@ -18,16 +18,59 @@ describe('Order state and inventory regressions', () => {
     orders = new OrdersService(repo, products);
   });
 
+  /** Mô phỏng POST /payments thành công: chỉ hệ thống thanh toán được đặt PAID. */
+  const markPaid = async (orderId: number) => {
+    const current = await repo.findById(orderId);
+    await repo.save({ ...current!, status: OrderStatus.PAID });
+  };
+  const PAYMENT_STATUSES = [OrderStatus.PAID, OrderStatus.PAYMENT_FAILED];
+
   it('rejects skipped steps and backwards transitions, then completes the main flow', async () => {
     const order = await orders.createOrder('u1', { items: [item] });
-    await expect(orders.updateOrderStatus('u1', order.id, OrderStatus.READY)).rejects.toThrow(BadRequestException);
-    for (const status of [OrderStatus.PAID, OrderStatus.PREPARING, OrderStatus.READY, OrderStatus.COMPLETED]) {
-      expect((await orders.updateOrderStatus('u1', order.id, status)).status).toBe(status);
+    await expect(orders.updateOrderStatus('admin', order.id, OrderStatus.READY, 'ADMIN')).rejects.toThrow(BadRequestException);
+    await markPaid(order.id);
+    for (const status of [OrderStatus.PREPARING, OrderStatus.READY, OrderStatus.COMPLETED]) {
+      expect((await orders.updateOrderStatus('admin', order.id, status, 'ADMIN')).status).toBe(status);
     }
     for (const status of Object.values(OrderStatus)) {
-      await expect(orders.updateOrderStatus('u1', order.id, status)).rejects.toThrow(BadRequestException);
+      const expected = PAYMENT_STATUSES.includes(status) ? ForbiddenException : BadRequestException;
+      await expect(orders.updateOrderStatus('admin', order.id, status, 'ADMIN')).rejects.toThrow(expected);
     }
     expect((await orders.findMyOrder('u1', order.id)).status).toBe(OrderStatus.COMPLETED);
+  });
+
+  it('customers cannot mark their own order as PAID or PAYMENT_FAILED', async () => {
+    const order = await orders.createOrder('u1', { items: [item] });
+    for (const status of PAYMENT_STATUSES) {
+      await expect(orders.updateOrderStatus('u1', order.id, status)).rejects.toThrow(ForbiddenException);
+    }
+    expect((await orders.findMyOrder('u1', order.id)).status).toBe(OrderStatus.PENDING);
+  });
+
+  it('ADMIN cannot bypass payment by setting PAID either', async () => {
+    const order = await orders.createOrder('u1', { items: [item] });
+    await expect(orders.updateOrderStatus('admin', order.id, OrderStatus.PAID, 'ADMIN')).rejects.toThrow(ForbiddenException);
+  });
+
+  it('customers cannot advance preparation steps; only ADMIN can', async () => {
+    const order = await orders.createOrder('u1', { items: [item] });
+    await markPaid(order.id);
+    await expect(orders.updateOrderStatus('u1', order.id, OrderStatus.PREPARING)).rejects.toThrow(ForbiddenException);
+    expect((await orders.updateOrderStatus('admin', order.id, OrderStatus.PREPARING, 'ADMIN')).status).toBe(OrderStatus.PREPARING);
+  });
+
+  it('customers can cancel an unpaid order but not a paid one', async () => {
+    const unpaid = await orders.createOrder('u1', { items: [item] });
+    expect((await orders.updateOrderStatus('u1', unpaid.id, OrderStatus.CANCELLED)).status).toBe(OrderStatus.CANCELLED);
+    const paid = await orders.createOrder('u1', { items: [item] });
+    await markPaid(paid.id);
+    await expect(orders.updateOrderStatus('u1', paid.id, OrderStatus.CANCELLED)).rejects.toThrow(ForbiddenException);
+    expect((await orders.updateOrderStatus('admin', paid.id, OrderStatus.CANCELLED, 'ADMIN')).status).toBe(OrderStatus.CANCELLED);
+  });
+
+  it("customers cannot change another customer's order", async () => {
+    const order = await orders.createOrder('u1', { items: [item] });
+    await expect(orders.updateOrderStatus('u2', order.id, OrderStatus.CANCELLED)).rejects.toThrow(NotFoundException);
   });
 
   it('concurrent cancellation restores stock exactly once', async () => {

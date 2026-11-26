@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import {
   fetchOrder,
   updateOrderStatus,
@@ -13,6 +13,7 @@ import {
   type OrderStatus,
 } from '../../../lib/api';
 import { useCart } from '../../../lib/cart';
+import { getTokenRole, subscribeToken } from '../../../lib/auth';
 import { describeItem, formatDateTime, formatVnd, STATUS_META } from '../../../lib/format';
 import { StatusBadge } from '../../../components/StatusBadge';
 import {
@@ -81,23 +82,27 @@ const DEFAULT_HEADLINE: Headline = {
   tone: 'bg-leaf text-white',
 };
 
-/** Các bước chuyển trạng thái đơn hàng hợp lệ. */
-const TRANSITIONS: Partial<Record<OrderStatus, { to: OrderStatus; label: string; danger?: boolean }[]>> = {
-  PENDING: [
-    { to: 'PAID', label: 'Xác nhận đã thanh toán' },
-    { to: 'PAYMENT_FAILED', label: 'Đánh dấu thanh toán lỗi', danger: true },
-    { to: 'CANCELLED', label: 'Huỷ đơn', danger: true },
-  ],
+type StatusAction = { to: OrderStatus; label: string; danger?: boolean };
+
+/**
+ * Các bước chuyển trạng thái nhân viên (ADMIN) được thực hiện.
+ * PAID / PAYMENT_FAILED chỉ do POST /payments đặt nên không có nút ở đây.
+ */
+const STAFF_TRANSITIONS: Partial<Record<OrderStatus, StatusAction[]>> = {
+  PENDING: [{ to: 'CANCELLED', label: 'Huỷ đơn', danger: true }],
   PAID: [
     { to: 'PREPARING', label: 'Bắt đầu pha chế' },
     { to: 'CANCELLED', label: 'Huỷ đơn', danger: true },
   ],
   PREPARING: [{ to: 'READY', label: 'Pha xong, gọi khách' }],
   READY: [{ to: 'COMPLETED', label: 'Đã giao cho khách' }],
-  PAYMENT_FAILED: [
-    { to: 'PAID', label: 'Thanh toán lại thành công' },
-    { to: 'CANCELLED', label: 'Huỷ đơn', danger: true },
-  ],
+  PAYMENT_FAILED: [{ to: 'CANCELLED', label: 'Huỷ đơn', danger: true }],
+};
+
+/** Khách hàng chỉ được tự huỷ đơn chưa thanh toán. */
+const CUSTOMER_TRANSITIONS: Partial<Record<OrderStatus, StatusAction[]>> = {
+  PENDING: [{ to: 'CANCELLED', label: 'Huỷ đơn', danger: true }],
+  PAYMENT_FAILED: [{ to: 'CANCELLED', label: 'Huỷ đơn', danger: true }],
 };
 
 function HeadlineIcon({ icon }: { icon: Icon }) {
@@ -132,6 +137,8 @@ export default function OrderConfirmationPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
+  // Role đọc từ JWT ở trình duyệt; cập nhật khi đăng nhập / đăng xuất. Server render coi là khách.
+  const isStaff = useSyncExternalStore(subscribeToken, () => getTokenRole() === 'ADMIN', () => false);
 
   // Retry the order shown on this page, including after reload. Do not send
   // the customer back to a checkout whose in-memory pendingOrder was lost.
@@ -254,7 +261,7 @@ export default function OrderConfirmationPage() {
   const failed = order.status === 'PAYMENT_FAILED';
   const voided = failed || order.status === 'CANCELLED';
   const hasVoucher = Boolean(order.voucherCode && order.discountAmount && order.discountAmount > 0);
-  const transitions = TRANSITIONS[order.status] ?? [];
+  const transitions = (isStaff ? STAFF_TRANSITIONS : CUSTOMER_TRANSITIONS)[order.status] ?? [];
 
   return (
     <>
@@ -356,11 +363,15 @@ export default function OrderConfirmationPage() {
       {/* Bảng chuyển trạng thái đơn hàng */}
       <section className="mt-12 rounded-3xl border border-dashed border-line p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-[15px] font-semibold">Chuyển trạng thái đơn (demo State Machine)</h2>
+          <h2 className="text-[15px] font-semibold">
+            {isStaff ? 'Cập nhật tiến độ đơn (nhân viên)' : 'Thao tác với đơn'}
+          </h2>
           <StatusBadge status={order.status} />
         </div>
         <p className="mt-1 text-[13px] text-muted">
-          Dành cho quầy pha chế. Backend chỉ cho phép các bước chuyển hợp lệ.
+          {isStaff
+            ? 'Dành cho quầy pha chế. Backend chỉ cho phép các bước chuyển hợp lệ.'
+            : 'Bạn có thể huỷ đơn khi chưa thanh toán. Tiến độ pha chế do quầy cập nhật.'}
         </p>
 
         {actionSuccess && (
@@ -391,7 +402,11 @@ export default function OrderConfirmationPage() {
             </button>
           ))}
           {transitions.length === 0 && (
-            <p className="text-[14px] text-muted">Đơn đã ở trạng thái kết thúc, không thể chuyển tiếp.</p>
+            <p className="text-[14px] text-muted">
+              {order.status === 'COMPLETED' || order.status === 'CANCELLED'
+                ? 'Đơn đã ở trạng thái kết thúc, không thể chuyển tiếp.'
+                : 'Không có thao tác nào bạn có thể thực hiện ở trạng thái này.'}
+            </p>
           )}
         </div>
       </section>

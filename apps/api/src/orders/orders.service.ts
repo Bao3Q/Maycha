@@ -4,6 +4,7 @@ import {
   NotFoundException,
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Optional,
 } from '@nestjs/common';
 import { OrdersRepository } from './orders.repository';
@@ -12,6 +13,46 @@ import { CreateOrderDto } from './dto/create-order.dto';
 import { Order, OrderStatus, assertTransition } from './entities/order.entity';
 import { ProductsService } from '../products/products.service';
 import { PrismaService } from '../common/prisma.service';
+import type { UserRole } from '../auth/entities/user.entity';
+
+/** Trạng thái chỉ hệ thống thanh toán (POST /payments) được đặt. */
+const PAYMENT_STATUSES = new Set<OrderStatus>([
+  OrderStatus.PAID,
+  OrderStatus.PAYMENT_FAILED,
+]);
+
+/** Đơn đã thanh toán / đang xử lý: khách không được tự huỷ. */
+const CUSTOMER_LOCKED_STATUSES = new Set<OrderStatus>([
+  OrderStatus.PAID,
+  OrderStatus.PREPARING,
+  OrderStatus.READY,
+]);
+
+/**
+ * Kiểm tra quyền chuyển trạng thái (chạy trước assertTransition):
+ * - Không ai được đặt PAID / PAYMENT_FAILED qua endpoint này.
+ * - Khách chỉ được huỷ đơn chưa thanh toán; tiến độ pha chế do ADMIN cập nhật.
+ */
+export function assertCanChangeStatus(
+  role: UserRole,
+  currentStatus: OrderStatus,
+  nextStatus: OrderStatus,
+): void {
+  if (PAYMENT_STATUSES.has(nextStatus)) {
+    throw new ForbiddenException(
+      'Trạng thái thanh toán chỉ được cập nhật qua POST /payments',
+    );
+  }
+  if (role === 'ADMIN') return;
+  if (nextStatus !== OrderStatus.CANCELLED) {
+    throw new ForbiddenException('Chỉ nhân viên được cập nhật tiến độ đơn hàng');
+  }
+  if (CUSTOMER_LOCKED_STATUSES.has(currentStatus)) {
+    throw new ForbiddenException(
+      'Đơn đã thanh toán, vui lòng liên hệ nhân viên để huỷ',
+    );
+  }
+}
 
 /** Danh sách mã giảm giá hợp lệ. */
 export const VALID_VOUCHERS: Record<string, (subtotal: number) => number> = {
@@ -223,19 +264,24 @@ export class OrdersService {
 
   /**
    * PATCH /orders/:id/status – Chuyển trạng thái đơn hàng.
-   * Kiểm tra bằng assertTransition; nếu hủy đơn (CANCELLED) thì hoàn tồn kho.
+   * Kiểm tra quyền (assertCanChangeStatus) rồi đến máy trạng thái
+   * (assertTransition); nếu hủy đơn (CANCELLED) thì hoàn tồn kho.
+   * ADMIN được thao tác trên đơn của mọi khách; khách chỉ thấy đơn của mình.
    */
   async updateOrderStatus(
     userId: string,
     orderId: number,
     nextStatus: OrderStatus,
+    role: UserRole = 'CUSTOMER',
   ): Promise<OrderResponseDto> {
+    const isAdmin = role === 'ADMIN';
     const order = await this.ordersRepository.findById(orderId);
-    if (!order || order.userId !== userId) {
+    if (!order || (!isAdmin && order.userId !== userId)) {
       throw new NotFoundException(`Không tìm thấy đơn hàng #${orderId}`);
     }
 
-    // Chặn chuyển trạng thái không hợp lệ.
+    // Chặn khách tự đặt PAID / tự cập nhật tiến độ, rồi chặn chuyển trạng thái sai.
+    assertCanChangeStatus(role, order.status, nextStatus);
     assertTransition(order.status, nextStatus);
 
     if (this.prisma) {
@@ -244,9 +290,10 @@ export class OrdersService {
           where: { id: orderId },
           include: { items: true },
         });
-        if (!current || current.userId !== userId) {
+        if (!current || (!isAdmin && current.userId !== userId)) {
           throw new NotFoundException(`Không tìm thấy đơn hàng #${orderId}`);
         }
+        assertCanChangeStatus(role, current.status as OrderStatus, nextStatus);
         assertTransition(current.status as OrderStatus, nextStatus);
 
         if (nextStatus === OrderStatus.CANCELLED) {
