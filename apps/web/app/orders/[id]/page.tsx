@@ -2,10 +2,9 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState } from 'react';
 import {
   fetchOrder,
-  updateOrderStatus,
   fetchLoyaltyPoints,
   payOrder,
   type ApiResult,
@@ -13,8 +12,7 @@ import {
   type OrderStatus,
 } from '../../../lib/api';
 import { useCart } from '../../../lib/cart';
-import { getTokenRole, subscribeToken } from '../../../lib/auth';
-import { describeItem, formatDateTime, formatVnd, STATUS_META } from '../../../lib/format';
+import { describeItem, formatDateTime, formatVnd } from '../../../lib/format';
 import { StatusBadge } from '../../../components/StatusBadge';
 import {
   buttonStyles,
@@ -82,29 +80,6 @@ const DEFAULT_HEADLINE: Headline = {
   tone: 'bg-leaf text-white',
 };
 
-type StatusAction = { to: OrderStatus; label: string; danger?: boolean };
-
-/**
- * Các bước chuyển trạng thái nhân viên (ADMIN) được thực hiện.
- * PAID / PAYMENT_FAILED chỉ do POST /payments đặt nên không có nút ở đây.
- */
-const STAFF_TRANSITIONS: Partial<Record<OrderStatus, StatusAction[]>> = {
-  PENDING: [{ to: 'CANCELLED', label: 'Huỷ đơn', danger: true }],
-  PAID: [
-    { to: 'PREPARING', label: 'Bắt đầu pha chế' },
-    { to: 'CANCELLED', label: 'Huỷ đơn', danger: true },
-  ],
-  PREPARING: [{ to: 'READY', label: 'Pha xong, gọi khách' }],
-  READY: [{ to: 'COMPLETED', label: 'Đã giao cho khách' }],
-  PAYMENT_FAILED: [{ to: 'CANCELLED', label: 'Huỷ đơn', danger: true }],
-};
-
-/** Khách hàng chỉ được tự huỷ đơn chưa thanh toán. */
-const CUSTOMER_TRANSITIONS: Partial<Record<OrderStatus, StatusAction[]>> = {
-  PENDING: [{ to: 'CANCELLED', label: 'Huỷ đơn', danger: true }],
-  PAYMENT_FAILED: [{ to: 'CANCELLED', label: 'Huỷ đơn', danger: true }],
-};
-
 function HeadlineIcon({ icon }: { icon: Icon }) {
   const common = { fill: 'none', stroke: 'currentColor', strokeWidth: 2.4, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
   return (
@@ -123,7 +98,7 @@ function HeadlineIcon({ icon }: { icon: Icon }) {
 /**
  * Màn hình Xác nhận đơn – gọi GET /orders/:id (cần JWT).
  * Sau khi thanh toán, chuyển hướng tới `/orders/<id>`.
- * Hiển thị điểm loyalty, voucher và các bước chuyển trạng thái.
+ * Hiển thị trạng thái đơn, điểm tích luỹ và mã giảm giá.
  */
 export default function OrderConfirmationPage() {
   const { setCart } = useCart();
@@ -134,22 +109,19 @@ export default function OrderConfirmationPage() {
   const [reloadKey, setReloadKey] = useState(0);
   const [polls, setPolls] = useState(0);
   const [loyaltyPoints, setLoyaltyPoints] = useState<number | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
-  const [isUpdating, setIsUpdating] = useState(false);
-  // Role đọc từ JWT ở trình duyệt; cập nhật khi đăng nhập / đăng xuất. Server render coi là khách.
-  const isStaff = useSyncExternalStore(subscribeToken, () => getTokenRole() === 'ADMIN', () => false);
+  const [paymentError, setPaymentError] = useState<string | null>(null);
+  const [isPaying, setIsPaying] = useState(false);
 
   // Retry the order shown on this page, including after reload. Do not send
   // the customer back to a checkout whose in-memory pendingOrder was lost.
   const retryPayment = async () => {
-    if (isUpdating) return;
-    setIsUpdating(true);
-    setActionError(null);
+    if (isPaying) return;
+    setIsPaying(true);
+    setPaymentError(null);
     const response = await payOrder(Number(id), 'WALLET');
-    setIsUpdating(false);
+    setIsPaying(false);
     if (!response.ok) {
-      setActionError(response.message);
+      setPaymentError(response.message);
       return;
     }
     if (response.data.status === 'PAID') {
@@ -200,28 +172,8 @@ export default function OrderConfirmationPage() {
   const reload = () => {
     setResult(null);
     setPolls(0);
-    setActionError(null);
-    setActionSuccess(null);
+    setPaymentError(null);
     setReloadKey((k) => k + 1);
-  };
-
-  const handleStatusChange = async (targetStatus: OrderStatus) => {
-    setActionError(null);
-    setActionSuccess(null);
-    setIsUpdating(true);
-
-    const res = await updateOrderStatus(id, targetStatus);
-    setIsUpdating(false);
-
-    if (res.ok) {
-      setResult({ ok: true, data: res.data });
-      setActionSuccess(`Đã chuyển đơn sang "${STATUS_META[targetStatus]?.label ?? targetStatus}".`);
-      fetchLoyaltyPoints().then((r) => {
-        if (r.ok) setLoyaltyPoints(r.data.loyaltyPoints);
-      });
-    } else {
-      setActionError(`Không chuyển được trạng thái: ${res.message}`);
-    }
   };
 
   if (result === null) {
@@ -261,7 +213,6 @@ export default function OrderConfirmationPage() {
   const failed = order.status === 'PAYMENT_FAILED';
   const voided = failed || order.status === 'CANCELLED';
   const hasVoucher = Boolean(order.voucherCode && order.discountAmount && order.discountAmount > 0);
-  const transitions = (isStaff ? STAFF_TRANSITIONS : CUSTOMER_TRANSITIONS)[order.status] ?? [];
 
   return (
     <>
@@ -352,64 +303,18 @@ export default function OrderConfirmationPage() {
           Xem đơn của tôi
         </Link>
         {failed ? (
-          <button type="button" disabled={isUpdating} onClick={retryPayment} className={buttonStyles.primaryBtn}>
-            {isUpdating ? 'Đang thanh toán…' : 'Thanh toán lại bằng ví'}
+          <button type="button" disabled={isPaying} onClick={retryPayment} className={buttonStyles.primaryBtn}>
+            {isPaying ? 'Đang thanh toán…' : 'Thanh toán lại bằng ví'}
           </button>
         ) : (
           <Link href="/" className={buttonStyles.primaryBtn}>Đặt thêm món</Link>
         )}
       </div>
-
-      {/* Bảng chuyển trạng thái đơn hàng */}
-      <section className="mt-12 rounded-3xl border border-dashed border-line p-5 sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-[15px] font-semibold">
-            {isStaff ? 'Cập nhật tiến độ đơn (nhân viên)' : 'Thao tác với đơn'}
-          </h2>
-          <StatusBadge status={order.status} />
-        </div>
-        <p className="mt-1 text-[13px] text-muted">
-          {isStaff
-            ? 'Dành cho quầy pha chế. Backend chỉ cho phép các bước chuyển hợp lệ.'
-            : 'Bạn có thể huỷ đơn khi chưa thanh toán. Tiến độ pha chế do quầy cập nhật.'}
+      {paymentError && (
+        <p role="alert" className="mt-4 rounded-xl bg-danger-soft px-4 py-2.5 text-[14px] text-danger">
+          {paymentError}
         </p>
-
-        {actionSuccess && (
-          <p role="status" className="mt-4 rounded-xl bg-matcha px-4 py-2.5 text-[14px] font-medium text-leaf-deep">
-            {actionSuccess}
-          </p>
-        )}
-        {actionError && (
-          <p role="alert" className="mt-4 rounded-xl bg-danger-soft px-4 py-2.5 text-[14px] text-danger">
-            {actionError}
-          </p>
-        )}
-
-        <div className="mt-4 flex flex-wrap gap-2">
-          {transitions.map(({ to, label, danger }) => (
-            <button
-              key={to}
-              type="button"
-              disabled={isUpdating}
-              onClick={() => handleStatusChange(to)}
-              className={`rounded-full px-4 py-2 text-[14px] font-semibold transition-colors disabled:opacity-50 ${
-                danger
-                  ? 'border border-line bg-paper text-danger hover:bg-danger-soft'
-                  : 'bg-leaf text-white hover:bg-leaf-deep'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-          {transitions.length === 0 && (
-            <p className="text-[14px] text-muted">
-              {order.status === 'COMPLETED' || order.status === 'CANCELLED'
-                ? 'Đơn đã ở trạng thái kết thúc, không thể chuyển tiếp.'
-                : 'Không có thao tác nào bạn có thể thực hiện ở trạng thái này.'}
-            </p>
-          )}
-        </div>
-      </section>
+      )}
     </>
   );
 }

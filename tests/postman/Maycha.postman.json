@@ -2153,7 +2153,7 @@
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{userToken}}",
+                "value": "Bearer {{adminToken}}",
                 "type": "text"
               },
               {
@@ -2173,7 +2173,7 @@
                 "status"
               ]
             },
-            "description": "**SM-T01** – PENDING → COMPLETED (nhảy cóc) → 400\n\n- **Yêu cầu:** Task 10.1 (tiêu chí a)\n- **Kỹ thuật:** Kiểm thử chuyển trạng thái\n- **Kết quả mong đợi:** 400, chặn chuyển trạng thái sai",
+            "description": "**SM-T01** – PENDING → COMPLETED (nhảy cóc) → 400\n\n- **Yêu cầu:** Task 10.1 (tiêu chí a)\n- **Kỹ thuật:** Kiểm thử chuyển trạng thái\n- **Tiền điều kiện:** Đã đăng nhập ADMIN (AUTH-T10).\n- **Kết quả mong đợi:** 400, chặn chuyển trạng thái sai",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"status\": \"COMPLETED\"\n}",
@@ -2204,7 +2204,7 @@
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{userToken}}",
+                "value": "Bearer {{adminToken}}",
                 "type": "text"
               },
               {
@@ -2224,7 +2224,7 @@
                 "status"
               ]
             },
-            "description": "**SM-T02** – Trạng thái không tồn tại (BOGUS) → 400\n\n- **Yêu cầu:** Task 10.1 (tiêu chí a)\n- **Kỹ thuật:** Phân vùng tương đương (vùng không hợp lệ)\n- **Kết quả mong đợi:** 400",
+            "description": "**SM-T02** – Trạng thái không tồn tại (BOGUS) → 400\n\n- **Yêu cầu:** Task 10.1 (tiêu chí a)\n- **Kỹ thuật:** Phân vùng tương đương (vùng không hợp lệ)\n- **Tiền điều kiện:** Đã đăng nhập ADMIN (AUTH-T10).\n- **Kết quả mong đợi:** 400",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"status\": \"BOGUS\"\n}",
@@ -2256,7 +2256,7 @@
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{userToken}}",
+                "value": "Bearer {{adminToken}}",
                 "type": "text"
               },
               {
@@ -2276,7 +2276,7 @@
                 "status"
               ]
             },
-            "description": "**SM-T03** – PAID → PREPARING\n\n- **Yêu cầu:** Task 10.1 (tiêu chí a)\n- **Kỹ thuật:** Kiểm thử chuyển trạng thái\n- **Kết quả mong đợi:** 200, status PREPARING",
+            "description": "**SM-T03** – PAID → PREPARING\n\n- **Yêu cầu:** Task 10.1 (tiêu chí a)\n- **Kỹ thuật:** Kiểm thử chuyển trạng thái\n- **Tiền điều kiện:** Đã đăng nhập ADMIN (AUTH-T10).\n- **Kết quả mong đợi:** 200, status PREPARING",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"status\": \"PREPARING\"\n}",
@@ -2307,7 +2307,7 @@
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{userToken}}",
+                "value": "Bearer {{adminToken}}",
                 "type": "text"
               },
               {
@@ -2327,7 +2327,7 @@
                 "status"
               ]
             },
-            "description": "**SM-T04** – PREPARING → CANCELLED (không cho huỷ khi đang pha) → 400\n\n- **Yêu cầu:** Task 10.1 (tiêu chí a)\n- **Kỹ thuật:** Kiểm thử chuyển trạng thái\n- **Kết quả mong đợi:** 400",
+            "description": "**SM-T04** – PREPARING → CANCELLED (không cho huỷ khi đang pha) → 400\n\n- **Yêu cầu:** Task 10.1 (tiêu chí a)\n- **Kỹ thuật:** Kiểm thử chuyển trạng thái\n- **Tiền điều kiện:** Đã đăng nhập ADMIN (AUTH-T10).\n- **Kết quả mong đợi:** 400",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"status\": \"CANCELLED\"\n}",
@@ -2359,7 +2359,7 @@
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{userToken}}",
+                "value": "Bearer {{adminToken}}",
                 "type": "text"
               },
               {
@@ -2379,7 +2379,7 @@
                 "status"
               ]
             },
-            "description": "**SM-T05** – PREPARING → READY\n\n- **Yêu cầu:** Task 10.1 (tiêu chí a)\n- **Kỹ thuật:** Kiểm thử chuyển trạng thái\n- **Kết quả mong đợi:** 200, status READY",
+            "description": "**SM-T05** – PREPARING → READY\n\n- **Yêu cầu:** Task 10.1 (tiêu chí a)\n- **Kỹ thuật:** Kiểm thử chuyển trạng thái\n- **Tiền điều kiện:** Đã đăng nhập ADMIN (AUTH-T10).\n- **Kết quả mong đợi:** 200, status READY",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"status\": \"READY\"\n}",
@@ -2411,7 +2411,7 @@
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{userToken}}",
+                "value": "Bearer {{adminToken}}",
                 "type": "text"
               },
               {
@@ -2431,7 +2431,7 @@
                 "status"
               ]
             },
-            "description": "**SM-T06** – READY → COMPLETED\n\n- **Yêu cầu:** Task 10.1 (tiêu chí a)\n- **Kỹ thuật:** Kiểm thử chuyển trạng thái\n- **Kết quả mong đợi:** 200, status COMPLETED",
+            "description": "**SM-T06** – READY → COMPLETED\n\n- **Yêu cầu:** Task 10.1 (tiêu chí a)\n- **Kỹ thuật:** Kiểm thử chuyển trạng thái\n- **Tiền điều kiện:** Đã đăng nhập ADMIN (AUTH-T10).\n- **Kết quả mong đợi:** 200, status COMPLETED",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"status\": \"COMPLETED\"\n}",
@@ -2462,7 +2462,7 @@
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{userToken}}",
+                "value": "Bearer {{adminToken}}",
                 "type": "text"
               },
               {
@@ -2482,7 +2482,7 @@
                 "status"
               ]
             },
-            "description": "**SM-T07** – COMPLETED → CANCELLED (trạng thái kết thúc) → 400\n\n- **Yêu cầu:** Task 10.1 (tiêu chí a)\n- **Kỹ thuật:** Kiểm thử chuyển trạng thái\n- **Kết quả mong đợi:** 400",
+            "description": "**SM-T07** – COMPLETED → CANCELLED (trạng thái kết thúc) → 400\n\n- **Yêu cầu:** Task 10.1 (tiêu chí a)\n- **Kỹ thuật:** Kiểm thử chuyển trạng thái\n- **Tiền điều kiện:** Đã đăng nhập ADMIN (AUTH-T10).\n- **Kết quả mong đợi:** 400",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"status\": \"CANCELLED\"\n}",

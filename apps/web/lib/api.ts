@@ -171,18 +171,6 @@ export function createDemoSession(): Promise<
   return request('/dev/demo-session', { method: 'POST', auth: false });
 }
 
-/** PATCH /orders/:id/status – chuyển trạng thái đơn hàng. */
-export function updateOrderStatus(
-  id: number | string,
-  status: OrderStatus,
-): Promise<ApiResult<Order>> {
-  return request<Order>(`/orders/${encodeURIComponent(id)}/status`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ status }),
-  });
-}
-
 /** GET /payments/loyalty – lấy điểm thưởng tích lũy của user. */
 export function fetchLoyaltyPoints(): Promise<
   ApiResult<{ userId: string; loyaltyPoints: number }>
