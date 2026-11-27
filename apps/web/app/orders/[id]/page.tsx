@@ -6,12 +6,10 @@ import { useEffect, useState } from 'react';
 import {
   fetchOrder,
   fetchLoyaltyPoints,
-  payOrder,
   type ApiResult,
   type Order,
   type OrderStatus,
 } from '../../../lib/api';
-import { useCart } from '../../../lib/cart';
 import { describeItem, formatDateTime, formatVnd } from '../../../lib/format';
 import { StatusBadge } from '../../../components/StatusBadge';
 import {
@@ -56,7 +54,7 @@ const HEADLINES: Partial<Record<OrderStatus, Headline>> = {
   PAYMENT_FAILED: {
     icon: 'alert',
     title: 'Thanh toán chưa thành công',
-    text: 'Giao dịch bị từ chối và bạn chưa bị trừ tiền. Giỏ hàng vẫn được giữ, bạn có thể thanh toán lại.',
+    text: 'Giao dịch bị từ chối và bạn chưa bị trừ tiền. Giỏ hàng vẫn được giữ.',
     tone: 'bg-danger text-white',
   },
   PENDING: {
@@ -101,7 +99,6 @@ function HeadlineIcon({ icon }: { icon: Icon }) {
  * Hiển thị trạng thái đơn, điểm tích luỹ và mã giảm giá.
  */
 export default function OrderConfirmationPage() {
-  const { setCart } = useCart();
   const params = useParams<{ id: string }>();
   const id = params.id;
 
@@ -109,38 +106,6 @@ export default function OrderConfirmationPage() {
   const [reloadKey, setReloadKey] = useState(0);
   const [polls, setPolls] = useState(0);
   const [loyaltyPoints, setLoyaltyPoints] = useState<number | null>(null);
-  const [paymentError, setPaymentError] = useState<string | null>(null);
-  const [isPaying, setIsPaying] = useState(false);
-
-  // Retry the order shown on this page, including after reload. Do not send
-  // the customer back to a checkout whose in-memory pendingOrder was lost.
-  const retryPayment = async () => {
-    if (isPaying) return;
-    setIsPaying(true);
-    setPaymentError(null);
-    const response = await payOrder(Number(id), 'WALLET');
-    setIsPaying(false);
-    if (!response.ok) {
-      setPaymentError(response.message);
-      return;
-    }
-    if (response.data.status === 'PAID') {
-      setCart((current) => {
-        if (!result?.ok) return current;
-        const orderItems = result.data.items;
-        const sameCart = current.length === orderItems.length && current.every((item) =>
-          orderItems.some((line) =>
-            line.productId === (item.productId ?? item.id.split('-')[0]) &&
-            line.size === item.size.replace(/^Size\s+/, '') &&
-            line.qty === item.quantity &&
-            JSON.stringify([...line.toppings].sort()) === JSON.stringify([...item.toppings].sort()),
-          ),
-        );
-        return sameCart ? [] : current;
-      });
-      setReloadKey((value) => value + 1);
-    }
-  };
 
   // Tải đơn và điểm tích luỹ (lần đầu, khi đổi id, khi bấm thử lại)
   useEffect(() => {
@@ -172,7 +137,6 @@ export default function OrderConfirmationPage() {
   const reload = () => {
     setResult(null);
     setPolls(0);
-    setPaymentError(null);
     setReloadKey((k) => k + 1);
   };
 
@@ -210,8 +174,7 @@ export default function OrderConfirmationPage() {
 
   const order = result.data;
   const headline = HEADLINES[order.status] ?? DEFAULT_HEADLINE;
-  const failed = order.status === 'PAYMENT_FAILED';
-  const voided = failed || order.status === 'CANCELLED';
+  const voided = order.status === 'PAYMENT_FAILED' || order.status === 'CANCELLED';
   const hasVoucher = Boolean(order.voucherCode && order.discountAmount && order.discountAmount > 0);
 
   return (
@@ -302,19 +265,8 @@ export default function OrderConfirmationPage() {
         <Link href="/orders" className={buttonStyles.secondaryBtn}>
           Xem đơn của tôi
         </Link>
-        {failed ? (
-          <button type="button" disabled={isPaying} onClick={retryPayment} className={buttonStyles.primaryBtn}>
-            {isPaying ? 'Đang thanh toán…' : 'Thanh toán lại bằng ví'}
-          </button>
-        ) : (
-          <Link href="/" className={buttonStyles.primaryBtn}>Đặt thêm món</Link>
-        )}
+        <Link href="/" className={buttonStyles.primaryBtn}>Đặt thêm món</Link>
       </div>
-      {paymentError && (
-        <p role="alert" className="mt-4 rounded-xl bg-danger-soft px-4 py-2.5 text-[14px] text-danger">
-          {paymentError}
-        </p>
-      )}
     </>
   );
 }

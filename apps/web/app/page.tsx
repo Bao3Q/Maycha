@@ -8,7 +8,6 @@ import {
   createSePayCheckout,
   createOrder,
   payOrder,
-  type PaymentMethod,
 } from "../lib/api";
 import { getToken } from "../lib/auth";
 import {
@@ -51,11 +50,12 @@ const productPhotos: Record<string, string> = {
   "4": "/products/cappuccino.jpg",
 };
 
-const paymentMethods: { label: string; hint: string; method: PaymentMethod; icon: "wallet" | "card" }[] = [
-  { label: "Ví điện tử", hint: "MoMo, ZaloPay, VNPay", method: "WALLET", icon: "wallet" },
+const paymentMethods = [
   { label: "Thẻ ngân hàng", hint: "Thẻ ATM nội địa, Visa, Mastercard", method: "CARD", icon: "card" },
-  { label: "SePay QR", hint: "Quét mã và chuyển khoản ngân hàng", method: "SEPAY", icon: "wallet" },
-];
+  { label: "SePay QR", hint: "Quét mã và chuyển khoản ngân hàng", method: "SEPAY", icon: "phone" },
+] as const;
+
+type CheckoutPaymentMethod = (typeof paymentMethods)[number]["method"];
 
 const parseProducts = (data: unknown): Product[] => {
   if (!Array.isArray(data)) throw new Error("Invalid products response");
@@ -103,7 +103,7 @@ function HomePageContent() {
   const [selectedSize, setSelectedSize] = useState<Size>("M");
   const [selectedToppings, setSelectedToppings] = useState<string[]>([]);
   const { cart, setCart } = useCart();
-  const [payment, setPayment] = useState<PaymentMethod>("WALLET");
+  const [payment, setPayment] = useState<CheckoutPaymentMethod>("CARD");
   const [simulateFailure, setSimulateFailure] = useState(false);
   const [paying, setPaying] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
@@ -804,8 +804,8 @@ function QuantityStepper({
   );
 }
 
-function PaymentIcon({ kind }: { kind: "wallet" | "card" }) {
-  return kind === "wallet" ? (
+function PaymentIcon({ kind }: { kind: "phone" | "card" }) {
+  return kind === "phone" ? (
     <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
       <rect x="7" y="2.5" width="10" height="19" rx="2.5" />
       <path d="M11 18.5h2" strokeLinecap="round" />
