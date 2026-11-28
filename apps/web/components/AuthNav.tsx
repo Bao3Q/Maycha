@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useSyncExternalStore } from 'react';
 import { clearToken, getToken, subscribeToken } from '../lib/auth';
+import { useCart } from '../lib/cart';
 
 /** Đọc trạng thái đăng nhập, an toàn khi render phía server (luôn "chưa đăng nhập"). */
 export function useIsLoggedIn(): boolean {
@@ -20,6 +21,12 @@ export function useIsLoggedIn(): boolean {
 export function AuthNav({ className = '' }: { className?: string }) {
   const loggedIn = useIsLoggedIn();
   const pathname = usePathname();
+  const { setCart } = useCart();
+
+  const signOut = () => {
+    setCart([]);
+    clearToken();
+  };
 
   const linkClass = 'whitespace-nowrap rounded-full px-2 py-2 text-muted transition-colors hover:text-ink sm:px-3';
 
@@ -29,7 +36,7 @@ export function AuthNav({ className = '' }: { className?: string }) {
         Đơn
       </Link>
       {loggedIn ? (
-        <button type="button" onClick={clearToken} className={linkClass}>
+        <button type="button" onClick={signOut} className={linkClass}>
           Đăng xuất
         </button>
       ) : (

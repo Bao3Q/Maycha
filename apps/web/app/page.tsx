@@ -104,7 +104,6 @@ function HomePageContent() {
   const [selectedToppings, setSelectedToppings] = useState<string[]>([]);
   const { cart, setCart } = useCart();
   const [payment, setPayment] = useState<CheckoutPaymentMethod>("CARD");
-  const [simulateFailure, setSimulateFailure] = useState(false);
   const [paying, setPaying] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
   // Đơn đã tạo nhưng thanh toán chưa xong: thử lại thì dùng lại đơn này
@@ -263,7 +262,7 @@ function HomePageContent() {
       setPendingOrder({ id: orderId, cartKey });
     }
 
-    if (payment === "SEPAY" && !simulateFailure) {
+    if (payment === "SEPAY") {
       const checkout = await createSePayCheckout(orderId, true);
       if (!checkout.ok) return failPayment(checkout);
       setPaying(false);
@@ -271,8 +270,7 @@ function HomePageContent() {
       return;
     }
 
-    const mockMethod = simulateFailure || payment === "SEPAY" ? "FAIL" : payment;
-    const paid = await payOrder(orderId, mockMethod);
+    const paid = await payOrder(orderId, payment);
     if (!paid.ok) return failPayment(paid);
 
     // Thành công → xóa giỏ. Thất bại (PAYMENT_FAILED) → giữ nguyên giỏ để
@@ -541,21 +539,6 @@ function HomePageContent() {
                   </div>
                 </fieldset>
                 <p className="mt-4 text-[14px] text-muted">Quán chỉ nhận thanh toán không tiền mặt.</p>
-
-                {/* Cổng thanh toán là mock: cho phép demo nhánh PAYMENT_FAILED */}
-                <label className="mt-8 flex cursor-pointer items-start gap-3 rounded-2xl border border-dashed border-line p-4 text-[14px] text-muted">
-                  <input
-                    type="checkbox"
-                    checked={simulateFailure}
-                    onChange={(e) => setSimulateFailure(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 accent-danger"
-                  />
-                  <span>
-                    <span className="font-medium text-ink">Giả lập thanh toán lỗi</span>
-                    <br />
-                    Chỉ dùng khi demo, để xem màn hình đơn thanh toán thất bại.
-                  </span>
-                </label>
               </div>
 
               <aside className="rounded-3xl border border-line bg-paper p-6 lg:sticky lg:top-24">
