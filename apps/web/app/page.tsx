@@ -2,11 +2,13 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { readPendingOrder, savePendingOrder } from "../lib/pending-order";
 import {
   API_URL,
   type ApiResult,
   createSePayCheckout,
   createOrder,
+  fetchOrder,
   payOrder,
 } from "../lib/api";
 import { getToken } from "../lib/auth";
@@ -106,9 +108,8 @@ function HomePageContent() {
   const [payment, setPayment] = useState<CheckoutPaymentMethod>("CARD");
   const [paying, setPaying] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
-  // Đơn đã tạo nhưng thanh toán chưa xong: thử lại thì dùng lại đơn này
-  // (nếu giỏ không đổi) thay vì tạo đơn mới.
-  const [pendingOrder, setPendingOrder] = useState<{ id: number; cartKey: string } | null>(null);
+  // Mã giảm giá khách nhập ở bước thanh toán (server kiểm tra khi tạo đơn).
+  const [voucherInput, setVoucherInput] = useState("");
 
   // Quay về từ /login?next=/?view=checkout → mở lại đúng bước đang dở.
   const view = searchParams.get("view");
@@ -243,6 +244,23 @@ function HomePageContent() {
     setPayError(res.message);
   };
 
+  /**
+   * Đơn chờ thanh toán còn dùng lại được không: cùng giỏ + mã, và trên server
+   * vẫn đang chờ trả tiền (có thể đã bị tự hủy vì quá hạn hoặc đã trả xong).
+   */
+  const reusablePendingOrder = async (cartKey: string): Promise<number | null> => {
+    const pending = readPendingOrder();
+    if (!pending) return null;
+    if (pending.cartKey === cartKey) {
+      const current = await fetchOrder(String(pending.id));
+      if (current.ok && (current.data.status === "PENDING" || current.data.status === "PAYMENT_FAILED")) {
+        return pending.id;
+      }
+    }
+    savePendingOrder(null);
+    return null;
+  };
+
   /** POST /orders (PENDING) → POST /payments → màn hình xác nhận /orders/<id>. */
   const confirmPayment = async () => {
     if (paying || cart.length === 0) return;
@@ -253,13 +271,14 @@ function HomePageContent() {
     setPaying(true);
     setPayError(null);
 
-    const cartKey = JSON.stringify(cart);
-    let orderId = pendingOrder?.cartKey === cartKey ? pendingOrder.id : null;
+    const voucherCode = voucherInput.trim().toUpperCase() || undefined;
+    const cartKey = JSON.stringify({ cart, voucherCode });
+    let orderId = await reusablePendingOrder(cartKey);
     if (orderId === null) {
-      const created = await createOrder(cart.map(toOrderItem));
+      const created = await createOrder(cart.map(toOrderItem), voucherCode);
       if (!created.ok) return failPayment(created);
       orderId = created.data.id;
-      setPendingOrder({ id: orderId, cartKey });
+      savePendingOrder({ id: orderId, cartKey });
     }
 
     if (payment === "SEPAY") {
@@ -277,7 +296,8 @@ function HomePageContent() {
     // khách thử lại (tiêu chí chấp nhận US-05).
     if (paid.data.status === "PAID") {
       setCart([]);
-      setPendingOrder(null);
+      setVoucherInput("");
+      savePendingOrder(null);
     }
     router.push(`/orders/${orderId}`);
   };
@@ -562,6 +582,23 @@ function HomePageContent() {
                   <span className="font-display text-[28px] font-extrabold tabular-nums">{formatVnd(total)}</span>
                 </div>
 
+                <label className="mt-5 block">
+                  <span className="text-[15px] font-semibold">Mã giảm giá</span>
+                  <input
+                    type="text"
+                    value={voucherInput}
+                    onChange={(e) => setVoucherInput(e.target.value)}
+                    disabled={paying}
+                    maxLength={32}
+                    autoComplete="off"
+                    placeholder="VD: MAYCHA10"
+                    className="mt-2 w-full rounded-xl border border-line bg-paper px-4 py-3 text-[15px] uppercase placeholder:normal-case focus-visible:outline-3 focus-visible:outline-matcha-strong disabled:opacity-60"
+                  />
+                  <span className="mt-1 block text-[13px] text-muted">
+                    Mã được kiểm tra khi tạo đơn; số tiền giảm hiện ở màn hình xác nhận.
+                  </span>
+                </label>
+
                 {payError && (
                   <p role="alert" className="mt-5 rounded-xl bg-danger-soft px-4 py-3 text-[14px] text-danger">
                     {payError}
@@ -737,12 +774,12 @@ function BackButton({ onClick, children }: { onClick: () => void; children: Reac
 function Stepper({ current }: { current: number }) {
   const steps = ["Giỏ hàng", "Thanh toán", "Nhận mã đơn"];
   return (
-    <ol className="flex items-center gap-2 text-[13px] sm:gap-3 sm:text-[14px]" aria-label="Các bước đặt món">
+    <ol className="flex flex-wrap items-center gap-x-1.5 gap-y-2 text-[13px] sm:gap-3 sm:text-[14px]" aria-label="Các bước đặt món">
       {steps.map((label, i) => {
         const done = i < current;
         const active = i === current;
         return (
-          <li key={label} className="flex items-center gap-2 sm:gap-3" aria-current={active ? "step" : undefined}>
+          <li key={label} className="flex items-center gap-1.5 sm:gap-3" aria-current={active ? "step" : undefined}>
             <span className={`flex items-center gap-1.5 whitespace-nowrap sm:gap-2 ${active ? "font-semibold text-ink" : "text-muted"}`}>
               <span
                 className={`flex h-6 w-6 items-center justify-center rounded-full text-[12px] font-bold ${
@@ -753,7 +790,7 @@ function Stepper({ current }: { current: number }) {
               </span>
               {label}
             </span>
-            {i < steps.length - 1 && <span className="h-px w-3 bg-line sm:w-10" aria-hidden="true" />}
+            {i < steps.length - 1 && <span className="h-px w-2.5 bg-line sm:w-10" aria-hidden="true" />}
           </li>
         );
       })}

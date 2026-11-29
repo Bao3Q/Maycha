@@ -27,6 +27,8 @@ interface IdempotencyRecord {
   result: PaymentResult;
 }
 
+const ALREADY_PAID_MESSAGE = 'Đơn hàng đã được thanh toán trước đó';
+
 const ACCEPTED_PAYMENT_METHODS = new Set([
   'WALLET',
   'CARD',
@@ -144,13 +146,7 @@ export class PaymentsService {
     };
 
     if (order.status === OrderStatus.PAID) {
-      return remember({
-        success: true,
-        orderId: order.id,
-        status: order.status,
-        message: 'Đơn hàng đã được thanh toán trước đó',
-        totalLoyaltyPoints: await this.getLoyaltyPoints(userId),
-      });
+      throw new ConflictException(ALREADY_PAID_MESSAGE);
     }
 
     if (method === 'FAIL') {
@@ -229,20 +225,15 @@ export class PaymentsService {
           throw new BadRequestException('Đơn hàng không thuộc về tài khoản này');
         }
 
-        let result: PaymentResult;
+        // Đơn đã trả tiền: không ghi thêm một giao dịch "thành công" nữa
+        // (sổ sách sẽ như bị trừ tiền hai lần). Gửi lại đúng khóa cũ đã được
+        // trả kết quả cũ ở trên.
         if (order.status === OrderStatus.PAID) {
-          const user = await tx.user.findUnique({
-            where: { id: userId },
-            select: { loyaltyPoints: true },
-          });
-          result = {
-            success: true,
-            orderId,
-            status: OrderStatus.PAID,
-            message: 'Đơn hàng đã được thanh toán trước đó',
-            totalLoyaltyPoints: user?.loyaltyPoints ?? 0,
-          };
-        } else if (method === 'FAIL') {
+          throw new ConflictException(ALREADY_PAID_MESSAGE);
+        }
+
+        let result: PaymentResult;
+        if (method === 'FAIL') {
           assertTransition(order.status as OrderStatus, OrderStatus.PAYMENT_FAILED);
           await this.updateOrderStatus(tx, orderId, order.status, OrderStatus.PAYMENT_FAILED);
           result = {

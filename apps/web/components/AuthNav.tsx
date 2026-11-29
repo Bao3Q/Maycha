@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useSyncExternalStore } from 'react';
 import { clearToken, getToken, subscribeToken } from '../lib/auth';
 import { useCart } from '../lib/cart';
+import { savePendingOrder } from '../lib/pending-order';
 
 /** Đọc trạng thái đăng nhập, an toàn khi render phía server (luôn "chưa đăng nhập"). */
 export function useIsLoggedIn(): boolean {
@@ -25,6 +26,7 @@ export function AuthNav({ className = '' }: { className?: string }) {
 
   const signOut = () => {
     setCart([]);
+    savePendingOrder(null);
     clearToken();
   };
 

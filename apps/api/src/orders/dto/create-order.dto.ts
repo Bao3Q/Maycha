@@ -21,9 +21,10 @@ export class CreateOrderItemDto {
   @IsNotEmpty()
   productId: string;
 
+  // Chỉ để tương thích client cũ: server luôn tự tra tên và giá theo productId.
   @IsString()
-  @IsNotEmpty()
-  productName: string;
+  @IsOptional()
+  productName?: string;
 
   @IsEnum(OrderSize)
   @IsNotEmpty()
@@ -40,7 +41,8 @@ export class CreateOrderItemDto {
 
   @IsInt()
   @Min(0)
-  unitPrice: number;
+  @IsOptional()
+  unitPrice?: number;
 }
 
 export class CreateOrderDto {

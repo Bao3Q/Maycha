@@ -14,6 +14,7 @@ import { Order, OrderStatus, assertTransition } from './entities/order.entity';
 import { ProductsService } from '../products/products.service';
 import { PrismaService } from '../common/prisma.service';
 import type { UserRole } from '../auth/entities/user.entity';
+import type { Prisma } from '@prisma/client';
 
 /** Trạng thái chỉ hệ thống thanh toán (POST /payments) được đặt. */
 const PAYMENT_STATUSES = new Set<OrderStatus>([
@@ -63,6 +64,9 @@ export const VALID_VOUCHERS: Record<string, (subtotal: number) => number> = {
 const VALID_TOPPINGS = new Set(['Trân châu', 'Kem']);
 const SIZE_SURCHARGE: Record<string, number> = { S: 0, M: 5000, L: 10000 };
 const TOPPING_SURCHARGE = 5000;
+
+/** Số lần đọc lại tồn kho khi thua optimistic lock trước khi trả 409. */
+const STOCK_RESERVE_ATTEMPTS = 10;
 
 @Injectable()
 export class OrdersService {
@@ -167,28 +171,7 @@ export class OrdersService {
       const createdOrderId = await this.prisma.$transaction(async (tx) => {
         // Consistent lock order avoids deadlocks for carts with reversed items.
         for (const [productId, qty] of [...quantities].sort(([a], [b]) => a.localeCompare(b))) {
-          const product = await tx.product.findUnique({
-            where: { id: productId },
-          });
-          if (!product) {
-            throw new NotFoundException(
-              `Sản phẩm với ID ${productId} không tồn tại`,
-            );
-          }
-          if (product.stock < qty) {
-            throw new BadRequestException(
-              `Sản phẩm "${product.name}" không đủ số lượng tồn kho (còn ${product.stock}, yêu cầu ${qty})`,
-            );
-          }
-          const updated = await tx.product.updateMany({
-            where: { id: productId, version: product.version, stock: { gte: qty } },
-            data: { stock: { decrement: qty }, version: { increment: 1 } },
-          });
-          if (updated.count !== 1) {
-            throw new ConflictException(
-              `Tồn kho sản phẩm "${product.name}" vừa được thay đổi, vui lòng thử lại`,
-            );
-          }
+          await this.reserveProductStock(tx, productId, qty);
         }
 
         const created = await tx.order.create({
@@ -297,18 +280,9 @@ export class OrdersService {
         assertTransition(current.status as OrderStatus, nextStatus);
 
         if (nextStatus === OrderStatus.CANCELLED) {
-          const quantities = new Map<string, number>();
-          for (const item of current.items) {
-            quantities.set(
-              item.productId,
-              (quantities.get(item.productId) ?? 0) + item.qty,
-            );
-          }
-          for (const [productId, qty] of [...quantities].sort(([a], [b]) => a.localeCompare(b))) {
-            await tx.product.update({
-              where: { id: productId },
-              data: { stock: { increment: qty }, version: { increment: 1 } },
-            });
+          await this.restoreStock(tx, current.items);
+          if (current.status === OrderStatus.PAID) {
+            await this.refundPaidOrder(tx, orderId, current.userId);
           }
         }
 
@@ -361,6 +335,130 @@ export class OrdersService {
       throw new NotFoundException(`Không tìm thấy đơn hàng #${orderId}`);
     }
     return toOrderResponse(order);
+  }
+
+  /**
+   * Tự hủy một đơn bỏ dở (dùng bởi OrderExpiryService). Mọi điều kiện được kiểm
+   * tra lại trong transaction và cập nhật có điều kiện theo status, nên đơn vừa
+   * được thanh toán (hoặc vừa mở lại phiên SePay) không bao giờ bị hủy nhầm.
+   */
+  async cancelExpiredOrder(
+    orderId: number,
+    createdBefore: Date,
+    sepayActiveSince: Date,
+  ): Promise<boolean> {
+    if (!this.prisma) return false;
+    return this.prisma.$transaction(async (tx) => {
+      const current = await tx.order.findFirst({
+        where: {
+          id: orderId,
+          status: { in: [OrderStatus.PENDING, OrderStatus.PAYMENT_FAILED] },
+          createdAt: { lt: createdBefore },
+          payments: {
+            none: { method: 'SEPAY', success: false, createdAt: { gt: sepayActiveSince } },
+          },
+        },
+        include: { items: true },
+      });
+      if (!current) return false;
+      const updated = await tx.order.updateMany({
+        where: { id: orderId, status: current.status },
+        data: { status: OrderStatus.CANCELLED },
+      });
+      if (updated.count !== 1) return false;
+      await this.restoreStock(tx, current.items);
+      return true;
+    });
+  }
+
+  /** Hoàn tồn kho theo thứ tự id đã sort, nhất quán với luồng trừ kho. */
+  private async restoreStock(
+    tx: Prisma.TransactionClient,
+    items: Array<{ productId: string; qty: number }>,
+  ): Promise<void> {
+    const quantities = new Map<string, number>();
+    for (const item of items) {
+      quantities.set(item.productId, (quantities.get(item.productId) ?? 0) + item.qty);
+    }
+    for (const [productId, qty] of [...quantities].sort(([a], [b]) => a.localeCompare(b))) {
+      await tx.product.update({
+        where: { id: productId },
+        data: { stock: { increment: qty }, version: { increment: 1 } },
+      });
+    }
+  }
+
+  /**
+   * Hủy đơn đã thanh toán: thu hồi điểm đã cộng cho đơn và đánh dấu giao dịch
+   * là đã hoàn tiền (cổng thanh toán mô phỏng nên hoàn tiền ngay).
+   */
+  private async refundPaidOrder(
+    tx: Prisma.TransactionClient,
+    orderId: number,
+    userId: string,
+  ): Promise<void> {
+    const paid = await tx.payment.findMany({ where: { orderId, success: true } });
+    for (const payment of paid) {
+      const result =
+        payment.result && typeof payment.result === 'object' && !Array.isArray(payment.result)
+          ? (payment.result as Prisma.JsonObject)
+          : {};
+      if (result.refunded === true) continue;
+      const earned = typeof result.earnedLoyaltyPoints === 'number' ? result.earnedLoyaltyPoints : 0;
+      let revoked = 0;
+      if (earned > 0) {
+        const user = await tx.user.findUnique({ where: { id: userId }, select: { loyaltyPoints: true } });
+        revoked = Math.min(earned, user?.loyaltyPoints ?? 0);
+        if (revoked > 0) {
+          await tx.user.update({
+            where: { id: userId },
+            data: { loyaltyPoints: { decrement: revoked } },
+          });
+        }
+      }
+      await tx.payment.update({
+        where: { id: payment.id },
+        data: {
+          result: {
+            ...result,
+            refunded: true,
+            revokedLoyaltyPoints: revoked,
+            refundedAt: new Date().toISOString(),
+          },
+        },
+      });
+    }
+  }
+
+  /**
+   * Optimistic lock trên Product.version. Thua vì người khác vừa đổi version thì
+   * đọc lại và thử tiếp: còn đủ hàng vẫn mua được, hết hàng thì báo 400.
+   * Chỉ trả 409 khi tranh chấp kéo dài quá số lần thử.
+   */
+  private async reserveProductStock(
+    tx: Prisma.TransactionClient,
+    productId: string,
+    qty: number,
+  ): Promise<void> {
+    for (let attempt = 0; attempt < STOCK_RESERVE_ATTEMPTS; attempt++) {
+      const product = await tx.product.findUnique({ where: { id: productId } });
+      if (!product) {
+        throw new NotFoundException(`Sản phẩm với ID ${productId} không tồn tại`);
+      }
+      if (product.stock < qty) {
+        throw new BadRequestException(
+          `Sản phẩm "${product.name}" không đủ số lượng tồn kho (còn ${product.stock}, yêu cầu ${qty})`,
+        );
+      }
+      const updated = await tx.product.updateMany({
+        where: { id: productId, version: product.version, stock: { gte: qty } },
+        data: { stock: { decrement: qty }, version: { increment: 1 } },
+      });
+      if (updated.count === 1) return;
+    }
+    throw new ConflictException(
+      'Tồn kho sản phẩm đang thay đổi liên tục, vui lòng thử lại',
+    );
   }
 
   private aggregateQuantities(

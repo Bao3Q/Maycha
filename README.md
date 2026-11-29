@@ -98,6 +98,16 @@ PORT=3001 npm run start:dev
 
 ---
 
+## Chạy test
+
+Test backend dùng Jest với hỗ trợ ESM nên cần **Node.js 24.9+** (giống CI). Trong thư mục `apps/api`:
+
+```powershell
+npm test
+```
+
+Khi có biến `DATABASE_URL` trỏ tới PostgreSQL đã chạy migration (`npm run prisma:deploy`), lệnh trên chạy thêm `src/orders/database.integration.spec.ts`: hủy đơn đã thanh toán, thanh toán lặp, nhiều khách tranh hàng và tự hủy đơn quá hạn trên database thật. Không có `DATABASE_URL` thì phần này tự bỏ qua.
+
 ## Bản đang chạy (24/24)
 
 | | Địa chỉ |
@@ -131,6 +141,7 @@ File `.env` ở thư mục gốc (copy từ `.env.example`) được Docker Comp
 | `CORS_ORIGIN` | Backend | Địa chỉ frontend được phép gọi API, nhiều địa chỉ cách nhau bằng dấu phẩy |
 | `PORT` | Backend | Cổng backend (mặc định 3001) |
 | `ENABLE_DEMO_SEED` | Backend | `true` để bật tài khoản demo (`POST /dev/demo-session`) |
+| `ORDER_PENDING_TTL_MINUTES` | Backend | Sau bao nhiêu phút đơn chưa thanh toán bị tự hủy và hoàn tồn kho (mặc định 10, `0` để tắt) |
 | `SEPAY_BANK_CODE` | Backend | Mã ngân hàng nhận tiền, vd `MB` |
 | `SEPAY_ACCOUNT_NUMBER` | Backend | Số tài khoản nhận tiền – **phải trùng** tài khoản trên SePay |
 | `SEPAY_ACCOUNT_NAME` | Backend | Tên chủ tài khoản (hiển thị trên QR) |
